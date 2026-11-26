@@ -1,0 +1,14 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - relaydata:/data          # named volume so the non-root container user can write to it
+    ports:
+      - "127.0.0.1:8000:8000"    # cloudflared: example.com and *.example.com -> http://localhost:8000
+
+volumes:
+  relaydata:

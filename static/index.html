@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay</title>
+<style>
+:root{--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--card:#f3f3f5;--line:#d8d8de;--acc:#2f5fd0;--bad:#c23b3b}
+@media (prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf0;--mut:#98989f;--card:#222226;--line:#38383f;--acc:#7da2ff;--bad:#ff8d8d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.05rem;margin:28px 0 8px}
+.mut{color:var(--mut);font-size:.9rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+input{flex:1;min-width:160px}button{cursor:pointer}button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0}
+li a{color:var(--acc);font-weight:600;word-break:break-all}
+#msg{min-height:1.4em;color:var(--bad)}
+pre{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:.85rem}
+.hide{display:none}
+.prompt{max-width:380px;margin:60px auto 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 20px 12px}.prompt h2{margin:0 0 4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Relay</h1>
+<p class="mut">Temporary access to sites your network blocks. Approved people only.</p>
+
+<section id="login" class="hide">
+  <div class="prompt">
+    <h2>Password required</h2>
+    <p class="mut">Enter the access key to continue.</p>
+    <div class="row"><input id="key" type="password" placeholder="Password" autocomplete="current-password" autofocus><button class="go" id="loginbtn">Unlock</button></div>
+  </div>
+</section>
+
+<section id="app" class="hide">
+  <h2>Add a site</h2>
+  <div class="row">
+    <input id="dom" placeholder="reddit.com" autocomplete="off" autocapitalize="off">
+    <select id="hrs"></select>
+    <button class="go" id="addbtn">Add</button>
+  </div>
+  <p class="mut">Add the main domain (for example <b>reddit.com</b>). Its subdomains and the usual asset domains come along automatically. Access expires on its own.</p>
+
+  <h2>Active sites</h2>
+  <ul id="list"></ul>
+  <p class="mut" id="empty">Nothing active yet.</p>
+
+  <h2>Git</h2>
+  <details><summary class="mut">Clone from GitHub through the relay</summary>
+<pre id="gitcmd"></pre></details>
+  <div class="row"><button id="logout">Log out</button></div>
+</section>
+<p id="msg"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const msg = t => $("msg").textContent = t || "";
+async function api(path, method, body) {
+  return fetch(path, {method: method || "GET", credentials: "same-origin",
+    headers: {"Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined});
+}
+function goNext() {
+  const n = new URLSearchParams(location.search).get("next");
+  if (!n) return false;
+  try { const u = new URL(n);
+    if (u.protocol === "https:" && u.hostname.endsWith("." + location.hostname)) { location.href = n; return true; }
+  } catch (e) {}
+  return false;
+}
+function left(s) { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + "h " + m + "m left" : m + "m left"; }
+async function load() {
+  const r = await api("/api/sites");
+  if (r.status === 401) { $("login").classList.remove("hide"); $("app").classList.add("hide"); $("key").focus(); return; }
+  const j = await r.json();
+  if (goNext()) return;
+  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  if (!$("hrs").options.length) [1, 3, 6, 12, 24].filter(h => h <= j.max_hours).forEach(h => $("hrs").add(new Option(h + (h === 1 ? " hour" : " hours"), h)));
+  const ul = $("list"); ul.innerHTML = "";
+  j.sites.forEach(s => {
+    const li = document.createElement("li"), a = document.createElement("a");
+    a.href = s.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = s.domain;
+    const side = document.createElement("span"); side.className = "mut"; side.textContent = left(s.secs_left) + " ";
+    const b = document.createElement("button"); b.textContent = "Remove";
+    b.onclick = async () => { await api("/api/sites/" + encodeURIComponent(s.domain), "DELETE"); load(); };
+    side.appendChild(b); li.appendChild(a); li.appendChild(side); ul.appendChild(li);
+  });
+  $("empty").style.display = j.sites.length ? "none" : "block";
+  $("gitcmd").textContent = "git config --global http.https://" + location.host + "/.extraHeader \"X-Relay-Key: YOUR_KEY\"\ngit clone https://" + location.host + "/git/OWNER/REPO.git";
+}
+$("loginbtn").onclick = async () => {
+  const r = await api("/api/login", "POST", {key: $("key").value});
+  $("key").value = ""; msg(r.ok ? "" : r.status === 429 ? "Too many attempts. Try again later." : "Wrong key.");
+  if (r.ok) load();
+};
+$("key").onkeydown = e => { if (e.key === "Enter") $("loginbtn").click(); };
+$("addbtn").onclick = async () => {
+  msg();
+  const r = await api("/api/sites", "POST", {domain: $("dom").value, hours: Number($("hrs").value)});
+  if (r.ok) { $("dom").value = ""; load(); }
+  else { let d = ""; try { d = (await r.json()).detail; } catch (e) {} msg(d || "Couldn't add that site."); }
+};
+$("dom").onkeydown = e => { if (e.key === "Enter") $("addbtn").click(); };
+$("logout").onclick = async () => { await api("/api/logout", "POST"); load(); };
+load(); setInterval(() => { if (!$("app").classList.contains("hide")) load(); }, 60000);
+</script>
+</body>
+</html>
